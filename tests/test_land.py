@@ -86,3 +86,25 @@ def test_land_warns_only_about_adopted_branches(example, capsys):
     land(example.ctx())
     err = capsys.readouterr().err
     assert "#201" in err and "#200" not in err
+
+
+def test_land_skips_merged_prs_under_untracked_branches(repo):
+    """A teammate's squash-merged PR whose commit is still below their other
+    branches is immutable (under untracked remote bookmarks): leave it alone."""
+    scratch = repo.root / "github"
+    repo.git_remote("checkout", "-q", "-b", "their/base", "origin/main")
+    (scratch / "theirs").write_text("theirs\n")
+    repo.git_remote("add", "theirs")
+    repo.git_remote("commit", "-q", "-m", "Their change")
+    head = repo.git_remote("rev-parse", "HEAD").strip()
+    repo.git_remote("checkout", "-q", "-b", "their/top")
+    (scratch / "more").write_text("more\n")
+    repo.git_remote("add", "more")
+    repo.git_remote("commit", "-q", "-m", "More of theirs")
+    repo.git_remote("push", "-q", "origin", "their/base", "their/top")
+    repo.jj("git", "fetch")
+    repo.gh.prs[300] = replace(
+        repo.gh.add(300, "their/base", "main", author="them"), head_oid=head)
+    squash_merge(repo, 300)
+
+    assert land(repo.ctx()).landed == []
