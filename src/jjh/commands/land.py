@@ -57,11 +57,14 @@ def land(ctx: Context) -> LandResult:
     # A merged PR's head may already be hidden (landed by an earlier run). Naming a
     # hidden commit by id makes jj treat it as visible in `mutable()` and `all()`,
     # so restrict to ancestors of the visible heads explicitly.
+    # Only mutable commits are ours to rebase: a teammate's merged PR can still be
+    # in the snapshot below their other branches, which are immutable for us.
     visible = f"({extra}) & ::visible_heads() & mutable()"
+    mine = {c.commit_id for c in ctx.jj.log(visible)} if extra else set()
     snap = ctx.snapshot(prs=prs, extra=visible if extra else None)
     landed = {
-        next(i for i in ids if i in snap.commits): n
-        for n, ids in candidates.items() if any(i in snap.commits for i in ids)}
+        next(i for i in ids if i in mine): n
+        for n, ids in candidates.items() if any(i in mine for i in ids)}
 
     # Rebase each landed commit (and everything above it) onto trunk.
     roots = [
