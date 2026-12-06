@@ -128,7 +128,9 @@ class Snapshot:
     def _graph(self, commit_id: str) -> set[str]:
         """Commits connected to a commit's stack above trunk.
 
-        This matches the revset `trunk()..(roots(trunk()..<head>)::)`.
+        This matches the revset
+        `trunk()..((roots(trunk()..<head>)::) & ::(bookmarks() | remote_bookmarks()))`:
+        an unbookmarked descendant doesn't join graphs, since it isn't in the snapshot.
         """
         ancestors = self.ancestors(commit_id)
         roots = [

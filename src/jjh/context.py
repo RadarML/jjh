@@ -1,10 +1,10 @@
 """The repositories a `jjh` command works on."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .github import GhCli, GitHub, PullRequest, RepoInfo
-from .jj import JJ, MIN_VERSION, NOT_DIFFBASE, Commit, quote
+from .jj import JJ, MIN_VERSION, NOT_DIFFBASE, Commit, GraphNode, bookmark_rev, quote
 from .run import JJHError, Runner
 from .stack import Snapshot, render_graph
 
@@ -46,10 +46,14 @@ class Context:
         """The GitHub repository."""
         return self.gh.repo()
 
+    @property
+    def _bookmarks(self) -> str:
+        """Revset of every local bookmark and every bookmark on the remote."""
+        return f"bookmarks() | remote_bookmarks(remote=exact:{quote(self.jj.remote)})"
+
     def _snapshot_commits(self, extra: str | None = None) -> dict[str, Commit]:
         """Every commit between trunk and a bookmark, local or remote, or `extra`."""
-        remote = quote(self.jj.remote)
-        heads = f"bookmarks() | remote_bookmarks(remote=exact:{remote})"
+        heads = self._bookmarks
         if extra:
             heads += f" | ({extra})"
         return {c.commit_id: c for c in self.jj.log(f"trunk()..({heads})")}
@@ -71,14 +75,28 @@ class Context:
     def graph_text(self, snap: Snapshot, head: str) -> str:
         """Render the graph for the PR whose head commit is `head`.
 
-        Shows the PR graph's bookmarked commits, without diffbases, and main
+        Shows the PR graph's published bookmarks, without diffbases, and main
         once at the bottom. After a landing, part of a graph can sit on a newer
         main than the rest. Only the oldest main commit is drawn, and jj
         connects the other edges to it.
+
+        Only commits below a bookmark count: an unbookmarked descendant, such
+        as a scratch merge in another workspace, doesn't join graphs together.
+        A bookmark is published if it exists on the remote, and is drawn where
+        it is locally. Unpublished bookmarks aren't drawn, since reviewers
+        can't open them, but their commits still connect the graph.
         """
         remote = quote(self.jj.remote)
-        graph = f"trunk()..(roots(trunk()..{head})::)"
+        graph = f"trunk()..((roots(trunk()..{head})::) & ::({self._bookmarks}))"
+        published = {name for name, b in snap.bookmarks.items() if b.remote}
+        local = " | ".join(
+            bookmark_rev(name) for name, b in snap.bookmarks.items() if b.local and b.remote)
         shown = (
-            f"(({graph}) & (bookmarks() | untracked_remote_bookmarks(remote=exact:{remote}))"
-            f" {NOT_DIFFBASE}) | roots(parents({graph}) & ::trunk())")
-        return render_graph(self.jj.graph(shown, current=head), snap.open_prs, snap.repo)
+            f"(({graph}) & ({local or 'none()'} | "
+            f"untracked_remote_bookmarks(remote=exact:{remote})) {NOT_DIFFBASE})"
+            f" | roots(parents({graph}) & ::trunk())")
+        lines = [
+            replace(line, bookmarks=tuple(n for n in line.bookmarks if n in published))
+            if isinstance(line, GraphNode) else line
+            for line in self.jj.graph(shown, current=head)]
+        return render_graph(lines, snap.open_prs, snap.repo)
