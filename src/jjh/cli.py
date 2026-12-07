@@ -162,7 +162,8 @@ def cli_land(dry_run: bool = False, remote: str = "origin") -> None:
     """Clean up after PRs were merged on GitHub.
 
     Fetches; rebases each landed commit and everything above it onto trunk with
-    `--skip-emptied` (so the landed commits drop out); removes diffbases that
+    `--skip-emptied` (so the landed commits drop out), then abandons landed
+    commits that are their PR's merged head; removes diffbases that
     are down to one unlanded parent, retargeting their PRs before the
     deletion is pushed; pushes; retargets PRs that GitHub didn't; marks PRs
     now based on the default branch as ready for review; then runs `sync`.

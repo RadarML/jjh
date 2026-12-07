@@ -313,7 +313,7 @@ Merge bottom-up on GitHub, running `jjh land` after each merge. Note that `jjh l
     ```
 
     - GitHub deletes the merged branch and retargets PRs based on it to `main`; `jjh land` rebases what's left onto main, retargets anything GitHub missed, and marks PRs now based on `main` as ready.
-    - `jjh land` warns if a landed commit still has changes after the rebase. This means what landed on `main` differs from your local version of the commit.
+    - A commit that is still the PR's head as GitHub merged it landed in full, so `jjh land` drops it, even if rebasing it onto `main` would conflict. If you changed a commit after your last push, `jjh land` rebases it instead and warns if it still has changes. This means what landed on `main` differs from your local version of the commit.
 
         ??? warning "A landed commit isn't empty"
 
@@ -328,7 +328,7 @@ Merge bottom-up on GitHub, running `jjh land` after each merge. Note that `jjh l
 ??? question "What does `jjh land` do?"
 
     1. fetch;
-    2. rebase each landed commit and everything above it onto `main` with `--skip-emptied`;
+    2. rebase each landed commit and everything above it onto `main` with `--skip-emptied`, then abandon any landed commit that is its PR's merged head;
     3. remove diffbases that are down to one unlanded parent, retargeting their PRs before the deletion is pushed;
     4. push with `--tracked` (and `--deleted` if a diffbase was removed);
     5. retarget any PR that GitHub did not, and runs `gh pr ready` on every PR now based on `main`;
