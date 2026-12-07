@@ -65,6 +65,10 @@ def land(ctx: Context) -> LandResult:
     landed = {
         next(i for i in ids if i in mine): n
         for n, ids in candidates.items() if any(i in mine for i in ids)}
+    # A commit that is its PR's merged head landed in full, whatever a jj rebase of
+    # it gives: jj can fail to merge edits that GitHub merged cleanly.
+    head_oids = {pr.head_oid for pr in prs if pr.state == "MERGED"}
+    merged = [c for c in landed if c in head_oids]
 
     # Rebase each landed commit (and everything above it) onto trunk.
     roots = [
@@ -72,9 +76,18 @@ def land(ctx: Context) -> LandResult:
         if not any(o != c and o in snap.ancestors(c) for o in landed)]
     for c in roots:
         ctx.jj.rebase(snap.commits[c].change_id, "trunk()", skip_emptied=True)
+    # Drop merged heads the rebase left behind. Abandoning one rebases its children
+    # onto trunk with only their own changes, so its conflicts don't carry over.
+    if merged:
+        changes = " | ".join(f"present({snap.commits[c].change_id})" for c in merged)
+        left = ctx.jj.log(f"({changes}) & mutable()")
+        if left:
+            ctx.jj.abandon(" | ".join(c.commit_id for c in left))
     result.landed = sorted(landed.values())
     if not ctx.dry_run:
         for c, n in landed.items():
+            if c in merged:
+                continue
             left = ctx.jj.log(f"present({snap.commits[c].change_id}) & mutable()")
             if left:
                 cid = left[0].change_id[:8]

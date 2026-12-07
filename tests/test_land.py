@@ -108,3 +108,85 @@ def test_land_skips_merged_prs_under_untracked_branches(repo):
     squash_merge(repo, 300)
 
     assert land(repo.ctx()).landed == []
+
+
+def _edit_x(repo):
+    """Push dev/x, which edits README, as #1, with GitHub's record of its head."""
+    repo.commit("main", message="Edit x", bookmark="dev/x")
+    (repo.path / "README").write_text("hi from x\n")
+    repo.jj("git", "push", "--all")
+    repo.gh.prs[1] = replace(repo.gh.add(1, "dev/x", "main"), head_oid=repo.target("dev/x"))
+
+
+def _merge_x_onto_newer_main(repo):
+    """Main edits README's line too; GitHub squash-merges #1 with a resolution that
+    a jj rebase of #1 can't reproduce."""
+    github = repo.root / "github"
+    repo.git_remote("checkout", "-q", "-B", "main", "origin/main")
+    (github / "README").write_text("hi from other\n")
+    repo.git_remote("commit", "-qam", "Other edit (#9)")
+    (github / "README").write_text("hi from x and other\n")
+    (github / "dev_x").write_text("Edit x\n")
+    repo.git_remote("add", "dev_x")
+    repo.git_remote("commit", "-qam", "Edit x (#1)")
+    repo.git_remote("push", "-q", "origin", "main", ":dev/x")
+    repo.gh.merge(1)
+
+
+def _conflicts(repo) -> str:
+    return repo.jj("log", "--no-graph", "-r", "conflicts()", "-T", "commit_id")
+
+
+def test_land_drops_merged_head_that_conflicts_with_main(repo, capsys):
+    """The local commit is the PR's merged head, so it landed in full, even though
+    rebasing it onto main conflicts. Its children move onto main without conflicts."""
+    _edit_x(repo)
+    repo.commit("dev/x", message="Add y", bookmark="dev/y")
+    repo.jj("git", "push", "--all")
+    repo.gh.add(2, "dev/y", "dev/x")
+    _merge_x_onto_newer_main(repo)
+    repo.gh.edit(2, base="main")
+
+    assert land(repo.ctx()).landed == [1]
+    assert parents(repo, "dev/y") == ["main"]
+    assert _conflicts(repo) == ""
+    assert repo.jj("file", "show", "-r", "dev/y", "README") == "hi from x and other\n"
+    assert "still has changes" not in capsys.readouterr().err
+    assert find_problems(repo.ctx().snapshot()) == []
+
+
+def test_land_drops_merged_head_below_a_diffbase(repo, capsys):
+    """Dropping a merged head keeps a diffbase's other parent."""
+    ctx = repo.ctx()
+    _edit_x(repo)
+    repo.commit("main", message="Add z", bookmark="dev/z")
+    repo.commit("dev/x", "dev/z", message="Add y", bookmark="dev/y")
+    repo.jj("git", "push", "--all")
+    repo.gh.add(2, "dev/z", "main")
+    repo.gh.add(3, "dev/y", "dev/x")
+    diffbase_add(ctx, "dev/y")
+    sync(ctx, fetch=False)
+    _merge_x_onto_newer_main(repo)
+
+    result = land(ctx)
+    assert result.landed == [1]
+    assert result.diffbases == ["dev/y"]
+    assert parents(repo, "dev/y") == ["dev/z"]
+    assert _conflicts(repo) == ""
+    assert repo.jj("file", "show", "-r", "dev/y", "README") == "hi from x and other\n"
+    assert "still has changes" not in capsys.readouterr().err
+    assert find_problems(ctx.snapshot()) == []
+
+
+def test_land_warns_when_local_commit_changed_after_push(repo, capsys):
+    """A commit changed after its last push isn't the merged head: keep what's left."""
+    _edit_x(repo)
+    repo.commit("dev/x", message="Add y", bookmark="dev/y")
+    (repo.path / "late").write_text("late\n")
+    repo.jj("squash", "--into", "dev/x", "late")
+    _merge_x_onto_newer_main(repo)
+
+    assert land(repo.ctx()).landed == [1]
+    assert "still has changes" in capsys.readouterr().err
+    left = repo.jj("log", "--no-graph", "-r", "parents(dev/y)", "-T", "description")
+    assert left.startswith("Edit x")
