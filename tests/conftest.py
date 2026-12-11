@@ -74,6 +74,10 @@ class FakeGitHub:
         self.prs[number] = replace(self.prs[number], is_draft=False)
         self.calls.append(("ready", number))
 
+    def draft(self, number) -> None:
+        self.prs[number] = replace(self.prs[number], is_draft=True)
+        self.calls.append(("draft", number))
+
     def merge(self, number: int) -> None:
         self.prs[number] = replace(self.prs[number], state="MERGED")
 

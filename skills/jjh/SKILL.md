@@ -84,14 +84,14 @@ jjh sync
 
 ```sh
 jjh check          # report problems
-jjh check --fix    # fetch, push, retarget, push deletions, then sync
+jjh check --fix    # fetch, push, mark drafts, retarget, push deletions, then sync
 ```
 
 `--fix` exits 1 if problems that need a decision remain. Report them to the user; don't guess. Common ones:
 
 - `name??` in `jj log`: the bookmark moved both locally and on GitHub (for example, someone else pushed). Ask which version to keep, then `jj bookmark set <name> -r <rev>`.
 - Unbookmarked commits inside a PR: they show up in its diff. Squash them into the PR's commit or give them their own PR.
-- A draft based on `main`, or a non-draft based on another PR: `gh pr ready [--undo] <number>`.
+- A draft based on `main`: ask the user whether it is ready for review, then `gh pr ready <number>`.
 
 ### Keep up with main
 

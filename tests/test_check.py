@@ -103,3 +103,30 @@ def test_merged_elsewhere_only_into_adopted_branches(example):
     example.gh.merge(201)
     problems = find_problems(example.ctx().snapshot())
     assert [p.pr for p in problems if p.kind == Kind.MERGED_ELSEWHERE] == [201]
+
+
+def test_check_new_pr_below_ready_pr(example):
+    sync(example.ctx(), fetch=False)
+    assert not example.gh.prs[96].is_draft
+    # A new PR below the bottom of the graph, whose PR is ready because it is on main.
+    example.jj("new", "--insert-before", "ci/test-all-prs", "-m", "Lint")
+    example.jj("bookmark", "create", "ci/lint", "-r", "@")
+    example.jj("git", "push", "-b", "ci/lint")
+    example.gh.add(97, "ci/lint", "main", title="Lint")
+    problems = {(p.kind, p.pr) for p in find_problems(example.ctx().snapshot())}
+    assert {(Kind.BASE, 96), (Kind.READY_ON_BRANCH, 96)} <= problems
+
+    assert check(example.ctx(), fix=True) == []
+    assert example.gh.prs[96].base == "ci/lint"
+    assert example.gh.prs[96].is_draft
+    assert example.gh.calls.index(("draft", 96)) < example.gh.calls.index(
+        ("edit", 96, ("base",)))
+    assert find_problems(example.ctx().snapshot()) == []
+
+
+def test_check_draft_on_main_needs_a_decision(example):
+    sync(example.ctx(), fetch=False)
+    example.gh.add(96, "ci/test-all-prs", "main", draft=True)
+    [p] = check(example.ctx(), fix=True)
+    assert (p.kind, p.pr) == (Kind.DRAFT_ON_MAIN, 96)
+    assert example.gh.prs[96].is_draft

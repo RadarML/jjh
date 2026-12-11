@@ -260,7 +260,7 @@ jjh check --fix
 
 ??? info "Possible Problems"
 
-    `jjh check --fix` fetches, pushes, retargets, pushes deletions (in that order, so a PR is retargeted before its old base disappears), then runs `jjh sync`. It exits with status 1 if problems that need a decision remain.
+    `jjh check --fix` fetches, pushes, marks PRs as drafts, retargets, pushes deletions (in that order, so a PR is retargeted before its old base disappears), then runs `jjh sync`. It exits with status 1 if problems that need a decision remain.
 
     | Problem | Shown as | `--fix` |
     | --- | --- | --- |
@@ -274,7 +274,8 @@ jjh check --fix
     | Unbookmarked commits inside a PR (they are in its diff) | | no: squash them or give them a PR |
     | Upper PR not on top of its base on GitHub | stale | fixed by the push |
     | PR merged into a branch other than main | | no: see [landing](#landing-dependent-prs) |
-    | Draft based on main, or non-draft based on another PR | | no: `gh pr ready [--undo] <#>` |
+    | Non-draft based on another PR (or about to be retargeted onto one) | | `gh pr ready --undo <#>` |
+    | Draft based on main | | no: `gh pr ready <#>` when it is ready |
 
 ## Landing Dependent PRs
 
