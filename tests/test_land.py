@@ -190,3 +190,45 @@ def test_land_warns_when_local_commit_changed_after_push(repo, capsys):
     assert "still has changes" in capsys.readouterr().err
     left = repo.jj("log", "--no-graph", "-r", "parents(dev/y)", "-T", "description")
     assert left.startswith("Edit x")
+
+
+
+def _log(repo, revset: str, template: str = "description") -> str:
+    return repo.jj("log", "--no-graph", "-r", revset, "-T", template)
+
+
+def _land_last(repo, wip: str | None) -> None:
+    """Land dev/a, the only PR, with an unbookmarked commit on top of it."""
+    repo.commit("main", message="Add a", bookmark="dev/a")
+    repo.jj("new", "-m", wip or "")
+    if wip:
+        (repo.path / "wip").write_text("wip\n")
+    repo.jj("git", "push", "--all")
+    repo.gh.add(1, "dev/a", "main", title="Add a")
+    sync(repo.ctx(), fetch=False)
+    squash_merge(repo, 1)
+    assert land(repo.ctx()).landed == [1]
+    assert _log(repo, "@-") == "Add a (#1)\n"
+    assert _log(repo, 'mutable() & description(substring:"Add a")') == ""
+
+
+def test_land_last_pr_moves_working_copy_to_new_main(repo):
+    _land_last(repo, None)
+
+
+def test_land_last_pr_keeps_work_on_top(repo):
+    _land_last(repo, "Work in progress")
+    assert _log(repo, "@") == "Work in progress\n"
+    assert "wip" in repo.jj("file", "list", "-r", "@")
+
+
+def test_fetch_abandons_deleted_branches_without_work_on_top(repo):
+    theirs = 'description(substring:"Theirs")'
+    repo.git_remote("checkout", "-q", "-b", "dev/theirs", "origin/main")
+    repo.git_remote("commit", "-q", "--allow-empty", "-m", "Theirs")
+    repo.git_remote("push", "-q", "origin", "dev/theirs")
+    repo.jj("git", "fetch")
+    assert _log(repo, theirs) == "Theirs\n"
+    repo.git_remote("push", "-q", "origin", "--delete", "dev/theirs")
+    repo.ctx().jj.fetch()
+    assert _log(repo, theirs) == ""

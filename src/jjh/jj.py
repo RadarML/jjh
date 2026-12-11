@@ -252,8 +252,26 @@ class JJ:
         return lines
 
     def fetch(self) -> None:
-        """Fetch from the remote."""
-        self._run("git", "fetch", "--remote", self.remote)
+        """Fetch from the remote, keeping commits that other work sits on.
+
+        When a branch is deleted on the remote, such as a merged PR's, jj
+        abandons the commits that no ref reaches any more, and moves what was
+        on top of them (such as an empty `@`) onto their parents: the old
+        trunk, for the last PR of a graph. Instead, only abandon unreachable
+        commits that are not working copies and have nothing kept on top.
+        """
+        old = {t for b in self.bookmarks().values() for t in (*b.local, *b.remote)}
+        self._run(
+            "git", "fetch", "--remote", self.remote,
+            "--config", "git.abandon-unreachable-commits=false")
+        if not old:
+            return
+        heads = " | ".join(f"present({t})" for t in sorted(old))
+        refs = "bookmarks() | remote_bookmarks() | tags() | trunk()"
+        gone = f"(((::({heads}) & ::visible_heads()) ~ ::({refs})) & mutable())"
+        stale = self.log(f"{gone} ~ ::((visible_heads() ~ {gone}) | working_copies())")
+        if stale:
+            self.abandon(" | ".join(c.commit_id for c in stale))
 
     def push(
         self, *bookmarks: str, tracked: bool = False, deleted: bool = False,
