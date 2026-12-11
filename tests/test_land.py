@@ -71,7 +71,7 @@ def test_graph_ends_in_one_main_after_partial_land(repo):
     squash_merge(repo, 3)
     assert land(ctx).diffbases == []  # two parents still unlanded
     for n in (1, 2, 4):
-        graph = repo.gh.prs[n].body.split("<pre>\n", 1)[1].split("\n</pre>", 1)[0]
+        graph = repo.gh.prs[n].body.split("<pre>\n", 1)[1].split("\nManaged with ", 1)[0]
         assert [line for line in graph.splitlines() if "◆" in line] == ["◆  main"]
         assert graph.endswith("◆  main")
 

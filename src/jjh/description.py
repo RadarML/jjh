@@ -7,6 +7,7 @@ from enum import Enum
 
 _OPEN_MARKER = "<!-- jj-graph"
 _CLOSE_MARKER = "<!-- /jj-graph -->"
+_DOCS_URL = "https://radarml.github.io/jjh/"
 
 _SECTION = re.compile(
     r"<!-- jj-graph(?:\s+synced=(?P<synced>[0-9a-f]+))?\s*-->.*?<!-- /jj-graph -->",
@@ -68,8 +69,8 @@ def render_section(graph: str, synced: str | None) -> str:
     """
     opening = f"{_OPEN_MARKER} synced={synced} -->" if synced else f"{_OPEN_MARKER} -->"
     return (
-        f"{opening}\n***\n**JJ Commit Graph**\n\n<pre>\n{graph.rstrip()}\n</pre>\n"
-        f"{_CLOSE_MARKER}")
+        f"{opening}\n***\n**JJ Commit Graph**\n\n<pre>\n{graph.rstrip()}\n"
+        f'Managed with <a href="{_DOCS_URL}">jjh</a>\n</pre>\n{_CLOSE_MARKER}')
 
 
 def set_section(body: str, section: str) -> str:

@@ -25,6 +25,7 @@ SECTION = desc.render_section("◆  main", "abc123")
 def test_render_section():
     assert SECTION == (
         "<!-- jj-graph synced=abc123 -->\n***\n**JJ Commit Graph**\n\n<pre>\n◆  main\n"
+        'Managed with <a href="https://radarml.github.io/jjh/">jjh</a>\n'
         "</pre>\n<!-- /jj-graph -->")
     assert desc.render_section("x", None).startswith("<!-- jj-graph -->\n")
 

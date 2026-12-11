@@ -9,7 +9,7 @@ pytestmark = requires_jj
 
 
 def graph_of(body: str) -> str:
-    return body.split("<pre>\n", 1)[1].split("\n</pre>", 1)[0]
+    return body.split("<pre>\n", 1)[1].split("\nManaged with ", 1)[0]
 
 
 def test_graph_section_matches_guide(example):
