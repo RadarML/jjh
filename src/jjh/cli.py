@@ -111,8 +111,9 @@ def cli_check(
 
     Args:
         fix: fetch, add, remove or abandon diffbases as needed, push with
-            `--tracked`, retarget mismatched PRs, push deletions with
-            `--deleted`, then run `sync`.
+            `--tracked`, mark non-drafts based on another PR as drafts,
+            retarget mismatched PRs, push deletions with `--deleted`, then
+            run `sync`.
         dry_run: print the jj and gh commands that would change anything,
             instead of running them.
         remote: git remote that holds the PR branches.

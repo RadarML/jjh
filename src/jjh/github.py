@@ -83,6 +83,10 @@ class GitHub(Protocol):
         """Mark a draft PR as ready for review."""
         ...
 
+    def draft(self, number: int) -> None:
+        """Convert a PR back to a draft."""
+        ...
+
 
 _PR_FIELDS = """
   number headRefName baseRefName title body isDraft state headRefOid
@@ -194,4 +198,7 @@ class GhCli:
 
     def ready(self, number: int) -> None:
         self._gh("pr", "ready", str(number), mutates=True)
+
+    def draft(self, number: int) -> None:
+        self._gh("pr", "ready", "--undo", str(number), mutates=True)
 

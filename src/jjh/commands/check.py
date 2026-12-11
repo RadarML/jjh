@@ -33,7 +33,7 @@ class Kind(Enum):
 DIFFBASE_KINDS = {Kind.NO_DIFFBASE, Kind.SPENT_DIFFBASE, Kind.ORPHAN_DIFFBASE}
 """Diffbase problems, which `check --fix` fixes before anything else."""
 
-FIXABLE = {Kind.UNPUSHED, Kind.DELETED, Kind.BASE} | DIFFBASE_KINDS
+FIXABLE = {Kind.UNPUSHED, Kind.DELETED, Kind.BASE, Kind.READY_ON_BRANCH} | DIFFBASE_KINDS
 """Kinds that `check --fix` fixes."""
 
 
@@ -116,15 +116,18 @@ def find_problems(snap: Snapshot) -> list[Finding]:
                 f"its branch on GitHub is not on top of {pr.base}, so its diff shows "
                 "old changes; push with `jj git push --tracked`", pr=pr.number))
 
-        if pr.base == default and pr.is_draft:
+        # Judge drafts by the base the PR should have, which `--fix` retargets to:
+        # a ready PR on main gets a new PR below it, for example.
+        target = base.name or pr.base
+        if target == default and pr.is_draft:
             out.append(Finding(
                 Kind.DRAFT_ON_MAIN, subject,
                 f"draft based on {default}; `gh pr ready {pr.number}` when it is ready",
                 pr=pr.number))
-        elif pr.base != default and not pr.is_draft:
+        elif target != default and not pr.is_draft:
             out.append(Finding(
                 Kind.READY_ON_BRANCH, subject,
-                f"not a draft, so it can be merged into {pr.base} by accident; "
+                f"not a draft, so it can be merged into {target} by accident; "
                 f"`gh pr ready --undo {pr.number}`", pr=pr.number))
 
     for name in sorted(snap.bookmarks):
@@ -160,7 +163,8 @@ def check(ctx: Context, *, fix: bool = False, fetch: bool = True) -> list[Findin
     Args:
         ctx: repository context.
         fix: add, remove or abandon diffbases as needed, push unpushed
-            bookmarks, retarget PRs, push deletions, then sync.
+            bookmarks, mark non-drafts not based on trunk as drafts, retarget
+            PRs, push deletions, then sync.
         fetch: run `jj git fetch` first.
 
     Returns:
@@ -193,6 +197,11 @@ def check(ctx: Context, *, fix: bool = False, fetch: bool = True) -> list[Findin
 
     if any(p.kind == Kind.UNPUSHED for p in problems):
         ctx.jj.push(tracked=True)
+    # Make PRs drafts before retargeting them, so they can't be merged into the new base.
+    for p in problems:
+        if p.kind == Kind.READY_ON_BRANCH:
+            assert p.pr is not None
+            ctx.gh.draft(p.pr)
     for p in problems:
         if p.kind == Kind.BASE:
             assert p.pr is not None and p.base is not None
