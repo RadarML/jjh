@@ -1,6 +1,6 @@
 """Integration tests for `jjh check`."""
 
-from conftest import parents, remote_branches, requires_jj
+from conftest import STACK, merge_stack_in_one_go, parents, remote_branches, requires_jj
 
 from jjh.commands.check import DIFFBASE_KINDS, Kind, check, find_problems
 from jjh.commands.diffbase import diffbase_add
@@ -130,3 +130,36 @@ def test_check_draft_on_main_needs_a_decision(example):
     [p] = check(example.ctx(), fix=True)
     assert (p.kind, p.pr) == (Kind.DRAFT_ON_MAIN, 96)
     assert example.gh.prs[96].is_draft
+
+
+def test_stack_merged_in_one_go_is_not_merged_elsewhere(repo):
+    """GitHub reports each PR's base as the PR below it, but their squash commits
+    are on main; leftover local bookmarks don't make that an accidental merge."""
+    merge_stack_in_one_go(repo)
+    ctx = repo.ctx()
+    ctx.jj.fetch()
+    assert set(STACK) <= set(ctx.jj.bookmarks())
+    problems = find_problems(ctx.snapshot())
+    assert [p for p in problems if p.kind == Kind.MERGED_ELSEWHERE] == []
+
+
+def test_merged_elsewhere_when_merge_commit_is_off_trunk(repo):
+    repo.commit("main", message="Add a", bookmark="dev/a")
+    repo.commit("dev/a", message="Add b", bookmark="dev/b")
+    repo.jj("git", "push", "--all")
+    repo.gh.add(1, "dev/a", "main")
+    repo.gh.add(2, "dev/b", "dev/a")
+    # #2 squash-merged into dev/a, which was then fetched.
+    repo.git_remote("fetch", "-q", "origin")
+    repo.git_remote("checkout", "-q", "-B", "dev/a", "origin/dev/a")
+    repo.git_remote("merge", "-q", "--squash", "origin/dev/b")
+    repo.git_remote("commit", "-q", "-m", "Add b (#2)")
+    repo.git_remote("push", "-q", "origin", "dev/a", ":dev/b")
+    repo.gh.merge(2, repo.git_remote("rev-parse", "HEAD").strip())
+    # #3's merge commit only lived on a deleted branch and was never fetched.
+    repo.gh.add(3, "dev/c", "dev/a")
+    repo.gh.merge(3, "0123456789abcdef0123456789abcdef01234567")
+    ctx = repo.ctx()
+    ctx.jj.fetch()
+    problems = find_problems(ctx.snapshot())
+    assert [p.pr for p in problems if p.kind == Kind.MERGED_ELSEWHERE] == [2, 3]

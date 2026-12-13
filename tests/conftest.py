@@ -78,8 +78,8 @@ class FakeGitHub:
         self.prs[number] = replace(self.prs[number], is_draft=True)
         self.calls.append(("draft", number))
 
-    def merge(self, number: int) -> None:
-        self.prs[number] = replace(self.prs[number], state="MERGED")
+    def merge(self, number: int, merge_oid: str = "") -> None:
+        self.prs[number] = replace(self.prs[number], state="MERGED", merge_oid=merge_oid)
 
     def edits(self) -> list[tuple]:
         return [c for c in self.calls if c[0] == "edit"]
@@ -182,7 +182,7 @@ def squash_merge(repo, number: int, retarget: dict[int, str] | None = None) -> N
     repo.git_remote("commit", "-q", "-m", f"{repo.gh.prs[number].title} (#{number})")
     repo.git_remote("push", "-q", "origin", "main")
     repo.git_remote("push", "-q", "origin", "--delete", head)
-    repo.gh.merge(number)
+    repo.gh.merge(number, repo.git_remote("rev-parse", "HEAD").strip())
     for n, base in (retarget or {}).items():
         repo.gh.edit(n, base=base)
 
@@ -217,3 +217,27 @@ def example(repo: Repo) -> Repo:
         repo.gh.add(n, head, bases[n], title=title, body="old body")
     repo.gh.next_number = 97
     return repo
+
+
+STACK = ["dev/a", "dev/b", "dev/c"]
+
+
+def merge_stack_in_one_go(repo) -> None:
+    """Push a three-PR stack, each PR based on the one below it, and squash-merge it
+    onto main top-down in one go, as GitHub does for a stack merged at once: every
+    PR keeps the one below it as its base. The local bookmarks stay, untracked, as
+    after a fetch that saw GitHub delete the branches."""
+    below = "main"
+    for n, head in enumerate(STACK, 1):
+        repo.commit(below, message=f"Add {head}", bookmark=head)
+        below = head
+    repo.jj("new")
+    repo.jj("git", "push", "--all")
+    below = "main"
+    for n, head in enumerate(STACK, 1):
+        repo.gh.prs[n] = replace(
+            repo.gh.add(n, head, below, title=f"Add {head}"), head_oid=repo.target(head))
+        below = head
+    repo.jj("bookmark", "untrack", *(f"{b}@origin" for b in STACK))
+    for n in range(1, len(STACK) + 1):
+        squash_merge(repo, n)

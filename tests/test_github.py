@@ -29,7 +29,9 @@ class FakeRunner(Runner):
             return json.dumps({"data": {"repository": {
                 "open": {"pageInfo": {"hasNextPage": not page2, "endCursor": "c1"},
                          "nodes": [{**NODE, "number": 95 if page2 else 94}]},
-                "merged": {"nodes": [{**NODE, "number": 80, "state": "MERGED"}]}}}})
+                "merged": {"nodes": [{
+                    **NODE, "number": 80, "state": "MERGED",
+                    "mergeCommit": {"oid": "def"}}]}}}})
         if args[1:3] == ["pr", "create"]:
             return "https://github.com/example/repo/pull/97\n"
         return ""
@@ -42,6 +44,7 @@ def test_repo_and_prs():
     prs = gh.pull_requests()
     assert [(p.number, p.state) for p in prs] == [(80, "MERGED"), (94, "OPEN"), (95, "OPEN")]
     assert prs[1].body == "" and prs[1].is_draft and prs[1].author == "me"
+    assert prs[0].merge_oid == "def" and prs[1].merge_oid == ""
 
 
 def test_create_and_edit():

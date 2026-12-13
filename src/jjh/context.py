@@ -58,6 +58,19 @@ class Context:
             heads += f" | ({extra})"
         return {c.commit_id: c for c in self.jj.log(f"trunk()..({heads})")}
 
+    def merges_on_trunk(self, prs: list[PullRequest]) -> frozenset[str]:
+        """The merge commits of merged PRs that are on trunk.
+
+        A PR in a stack merged in one go can land on trunk while GitHub still
+        reports the PR below it as its base. A merge commit that was never
+        fetched, because it only lived on a deleted branch, isn't on trunk.
+        """
+        oids = sorted({pr.merge_oid for pr in prs if pr.state == "MERGED" and pr.merge_oid})
+        if not oids:
+            return frozenset()
+        merges = " | ".join(f"present({o})" for o in oids)
+        return frozenset(c.commit_id for c in self.jj.log(f"({merges}) & ::trunk()"))
+
     def snapshot(
         self, prs: list[PullRequest] | None = None, extra: str | None = None,
     ) -> Snapshot:
@@ -67,10 +80,12 @@ class Context:
             prs: reuse an earlier PR listing instead of querying GitHub.
             extra: revset of more commits to include, with their ancestors.
         """
+        if prs is None:
+            prs = self.gh.pull_requests()
         return Snapshot(
             repo=self.repo, bookmarks=self.jj.bookmarks(),
-            commits=self._snapshot_commits(extra),
-            prs=self.gh.pull_requests() if prs is None else prs)
+            commits=self._snapshot_commits(extra), prs=prs,
+            merges_on_trunk=self.merges_on_trunk(prs))
 
     def graph_text(self, snap: Snapshot, head: str) -> str:
         """Render the graph for the PR whose head commit is `head`.
