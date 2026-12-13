@@ -28,6 +28,20 @@ class LandResult:
     readied: list[int] = field(default_factory=list)
 
 
+def _mine(ctx: Context, candidates: dict[int, list[str]]) -> tuple[str | None, set[str]]:
+    """The revset of the candidates that are ours to rebase, and their commit ids."""
+    extra = " | ".join(f"present({i})" for ids in candidates.values() for i in ids)
+    if not extra:
+        return None, set()
+    # A merged PR's head may already be hidden (landed by an earlier run). Naming a
+    # hidden commit by id makes jj treat it as visible in `mutable()` and `all()`,
+    # so restrict to ancestors of the visible heads explicitly.
+    # Only mutable commits are ours to rebase: a teammate's merged PR can still be
+    # in the snapshot below their other branches, which are immutable for us.
+    visible = f"({extra}) & ::visible_heads() & mutable()"
+    return visible, {c.commit_id for c in ctx.jj.log(visible)}
+
+
 def land(ctx: Context) -> LandResult:
     """Rebase what's left onto trunk after PRs were merged on GitHub.
 
@@ -53,22 +67,41 @@ def land(ctx: Context) -> LandResult:
         ids = [i for i in (pr.head_oid, before.get(pr.head) and before[pr.head].target) if i]
         if ids:
             candidates[pr.number] = ids
-    extra = " | ".join(f"present({i})" for ids in candidates.values() for i in ids)
-    # A merged PR's head may already be hidden (landed by an earlier run). Naming a
-    # hidden commit by id makes jj treat it as visible in `mutable()` and `all()`,
-    # so restrict to ancestors of the visible heads explicitly.
-    # Only mutable commits are ours to rebase: a teammate's merged PR can still be
-    # in the snapshot below their other branches, which are immutable for us.
-    visible = f"({extra}) & ::visible_heads() & mutable()"
-    mine = {c.commit_id for c in ctx.jj.log(visible)} if extra else set()
-    snap = ctx.snapshot(prs=prs, extra=visible if extra else None)
+    visible, mine = _mine(ctx, candidates)
+
+    # A commit that is its PR's merged head landed in full, whatever a jj rebase of
+    # it gives: jj can fail to merge edits that GitHub merged cleanly.
+    full = {pr.head_oid for pr in prs if pr.state == "MERGED"}
+    # A commit changed after its last push has the merged head as an earlier version.
+    # Only the changes since then are left to rebase: rebasing the whole commit
+    # conflicts wherever they touch lines the PR changed. So split off what landed
+    # into a commit below it, which is dropped like a merged head.
+    unpushed: dict[str, str] = {}
+    if not ctx.dry_run:
+        heads = {pr.number: pr.head_oid for pr in prs}
+        for n, ids in candidates.items():
+            head = heads[n]
+            local = next((i for i in ids if i in mine), None)
+            if local is None or local == head or not head or head not in ctx.jj.evolog(local):
+                continue
+            if ctx.jj.same_tree(head, local):
+                full.add(local)  # only its description changed
+                continue
+            change = ctx.jj.commit(local).change_id
+            ctx.jj.new_insert_before(local, f"What landed in #{n}")
+            below = ctx.jj.commit(f"parents({change})").commit_id
+            ctx.jj.restore_keeping_descendants(head, below)
+            below = ctx.jj.commit(f"parents({change})").commit_id
+            candidates[n] = [below]
+            full.add(below)
+            unpushed[below] = change
+        if unpushed:
+            visible, mine = _mine(ctx, candidates)
+    snap = ctx.snapshot(prs=prs, extra=visible)
     landed = {
         next(i for i in ids if i in mine): n
         for n, ids in candidates.items() if any(i in mine for i in ids)}
-    # A commit that is its PR's merged head landed in full, whatever a jj rebase of
-    # it gives: jj can fail to merge edits that GitHub merged cleanly.
-    head_oids = {pr.head_oid for pr in prs if pr.state == "MERGED"}
-    merged = [c for c in landed if c in head_oids]
+    merged = [c for c in landed if c in full]
 
     # Rebase each landed commit (and everything above it) onto trunk.
     roots = [
@@ -96,6 +129,14 @@ def land(ctx: Context) -> LandResult:
             ctx.jj.bookmark_forget(*gone)
     if not ctx.dry_run:
         for c, n in landed.items():
+            if c in unpushed:
+                if left := ctx.jj.log(f"present({unpushed[c]}) & mutable()"):
+                    cid = left[0].change_id[:8]
+                    warn(
+                        f"#{n} landed without what you changed in {cid} after your last "
+                        f"push; that's kept in {cid} on top of {default}. Check it with "
+                        f"`jj show {cid}`: open a new PR for it, or `jj abandon` it")
+                continue
             if c in merged:
                 continue
             left = ctx.jj.log(f"present({snap.commits[c].change_id}) & mutable()")
