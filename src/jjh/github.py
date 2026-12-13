@@ -41,6 +41,8 @@ class PullRequest:
         is_draft: whether the PR is a draft.
         state: `OPEN`, `MERGED` or `CLOSED`.
         head_oid: commit id of the PR's head.
+        merge_oid: commit id of the commit a merged PR made on its base, such as
+            its squash commit.
     """
 
     number: int
@@ -52,6 +54,7 @@ class PullRequest:
     is_draft: bool = False
     state: str = "OPEN"
     head_oid: str = ""
+    merge_oid: str = ""
 
 
 class GitHub(Protocol):
@@ -90,7 +93,7 @@ class GitHub(Protocol):
 
 _PR_FIELDS = """
   number headRefName baseRefName title body isDraft state headRefOid
-  author { login }
+  author { login } mergeCommit { oid }
 """
 
 _QUERY = """
@@ -113,7 +116,8 @@ def _parse_pr(node: dict) -> PullRequest:
         number=node["number"], head=node["headRefName"], base=node["baseRefName"],
         title=node["title"], body=node["body"] or "",
         author=(node.get("author") or {}).get("login", ""),
-        is_draft=node["isDraft"], state=node["state"], head_oid=node["headRefOid"] or "")
+        is_draft=node["isDraft"], state=node["state"], head_oid=node["headRefOid"] or "",
+        merge_oid=(node.get("mergeCommit") or {}).get("oid", ""))
 
 
 @dataclass

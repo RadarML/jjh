@@ -6,7 +6,7 @@ from enum import Enum
 from jjh.context import Context
 from jjh.jj import DIFFBASE_PREFIX
 from jjh.run import info
-from jjh.stack import Snapshot
+from jjh.stack import Snapshot, merged_elsewhere
 
 from .diffbase import diffbase_add, diffbase_owner, diffbase_rm
 from .sync import sync
@@ -148,8 +148,7 @@ def find_problems(snap: Snapshot) -> list[Finding]:
                 f"`jjh diffbase rm {owner}`", rev=owner))
 
     for pr in snap.prs:
-        base = snap.bookmarks.get(pr.base)
-        if pr.state == "MERGED" and pr.base != default and base is not None and base.adopted:
+        if merged_elsewhere(pr, default, snap.bookmarks, snap.merges_on_trunk):
             out.append(Finding(
                 Kind.MERGED_ELSEWHERE, f"#{pr.number} {pr.head}",
                 f"was merged into {pr.base}, not {default}; see "

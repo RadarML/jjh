@@ -19,6 +19,30 @@ def diffbase_name(bookmark: str) -> str:
     return f"{DIFFBASE_PREFIX}{bookmark}"
 
 
+def landed_on_trunk(pr: PullRequest, default: str, merges_on_trunk: frozenset[str]) -> bool:
+    """Whether a PR was merged into trunk.
+
+    A PR merged with the rest of its stack can be on trunk even though GitHub
+    reports the PR below it as its base, so where its merge commit ended up
+    decides.
+    """
+    return pr.state == "MERGED" and (pr.base == default or pr.merge_oid in merges_on_trunk)
+
+
+def merged_elsewhere(
+    pr: PullRequest, default: str, bookmarks: dict[str, Bookmark],
+    merges_on_trunk: frozenset[str],
+) -> bool:
+    """Whether a merged PR landed off trunk, in a branch that is local or tracked.
+
+    A PR merged into a teammate's branch, which you never adopted, is their business.
+    """
+    base = bookmarks.get(pr.base)
+    return (
+        pr.state == "MERGED" and not landed_on_trunk(pr, default, merges_on_trunk)
+        and base is not None and base.adopted)
+
+
 @dataclass(frozen=True)
 class Base:
     """The branch a PR should be based on.
@@ -45,12 +69,14 @@ class Snapshot:
             by commit id. A parent that isn't in here is on trunk.
         bookmarks: local and remote bookmarks, by name.
         prs: open and recently merged PRs.
+        merges_on_trunk: merge commits of PRs in `prs` that are on trunk.
     """
 
     repo: RepoInfo
     commits: dict[str, Commit]
     bookmarks: dict[str, Bookmark]
     prs: list[PullRequest] = field(default_factory=list)
+    merges_on_trunk: frozenset[str] = frozenset()
 
     @cached_property
     def open_prs(self) -> dict[str, PullRequest]:

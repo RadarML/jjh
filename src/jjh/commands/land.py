@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from jjh.context import Context
 from jjh.jj import bookmark_rev
 from jjh.run import info, warn
+from jjh.stack import landed_on_trunk, merged_elsewhere
 
 from .diffbase import diffbase_owner, diffbase_rm
 from .sync import sync
@@ -40,12 +41,11 @@ def land(ctx: Context) -> LandResult:
     default = ctx.repo.default_branch
 
     # Find the local commits of merged PRs.
+    on_trunk = ctx.merges_on_trunk(prs)
     candidates: dict[int, list[str]] = {}
     for pr in prs:
-        if pr.state != "MERGED":
-            continue
-        if pr.base != default:
-            if pr.base in before and before[pr.base].adopted:
+        if not landed_on_trunk(pr, default, on_trunk):
+            if merged_elsewhere(pr, default, before, on_trunk):
                 warn(
                     f"#{pr.number} {pr.head} was merged into {pr.base}, not {default}; "
                     "see 'Recovering from an accidental merge' in the docs")
@@ -84,6 +84,16 @@ def land(ctx: Context) -> LandResult:
         if left:
             ctx.jj.abandon(" | ".join(c.commit_id for c in left))
     result.landed = sorted(landed.values())
+    # Fetching deletes a landed PR's bookmark only if it tracks the deleted branch.
+    # An untracked one is left behind, and the rebase moved it onto trunk.
+    heads = {pr.head for pr in prs if pr.number in result.landed}
+    after = ctx.jj.bookmarks()
+    stale = [h for h in sorted(heads) if h in after and after[h].local and not after[h].remote]
+    if stale:
+        revs = " | ".join(bookmark_rev(h) for h in stale)
+        on_trunk = {b for c in ctx.jj.log(f"({revs}) & ::trunk()") for b in c.bookmarks}
+        if gone := [h for h in stale if h in on_trunk]:
+            ctx.jj.bookmark_forget(*gone)
     if not ctx.dry_run:
         for c, n in landed.items():
             if c in merged:

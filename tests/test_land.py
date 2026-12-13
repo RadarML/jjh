@@ -2,7 +2,14 @@
 
 from dataclasses import replace
 
-from conftest import parents, remote_branches, requires_jj, squash_merge
+from conftest import (
+    STACK,
+    merge_stack_in_one_go,
+    parents,
+    remote_branches,
+    requires_jj,
+    squash_merge,
+)
 
 from jjh.commands.check import find_problems
 from jjh.commands.diffbase import diffbase_add
@@ -232,3 +239,13 @@ def test_fetch_abandons_deleted_branches_without_work_on_top(repo):
     repo.git_remote("push", "-q", "origin", "--delete", "dev/theirs")
     repo.ctx().jj.fetch()
     assert _log(repo, theirs) == ""
+
+
+def test_land_stack_merged_in_one_go(repo, capsys):
+    """Each PR's reported base is the PR below it, but its squash commit is on main:
+    land it, and remove the leftover bookmarks, without warning."""
+    merge_stack_in_one_go(repo)
+    assert land(repo.ctx()).landed == [1, 2, 3]
+    assert "accidental merge" not in capsys.readouterr().err
+    assert not set(STACK) & set(repo.ctx().jj.bookmarks())
+    assert parents(repo, "@") == ["main"]
