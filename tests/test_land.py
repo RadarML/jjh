@@ -194,10 +194,41 @@ def test_land_warns_when_local_commit_changed_after_push(repo, capsys):
     _merge_x_onto_newer_main(repo)
 
     assert land(repo.ctx()).landed == [1]
-    assert "still has changes" in capsys.readouterr().err
+    assert "after your last push" in capsys.readouterr().err
     left = repo.jj("log", "--no-graph", "-r", "parents(dev/y)", "-T", "description")
     assert left.startswith("Edit x")
+    assert parents(repo, "parents(dev/y)") == ["main"]
+    assert _conflicts(repo) == ""
+    assert repo.jj("diff", "-r", "parents(dev/y)", "--name-only").split() == ["late"]
 
+
+def test_land_keeps_only_unpushed_changes(repo, capsys):
+    """Changes made after the last push that edit the PR's own lines are rebased
+    onto main by themselves, without conflicts."""
+    _edit_x(repo)
+    (repo.path / "README").write_text("hi from x, later\n")
+    squash_merge(repo, 1)
+
+    assert land(repo.ctx()).landed == [1]
+    assert "after your last push" in capsys.readouterr().err
+    # The fetch conflicted dev/x: it moved locally, and was deleted on GitHub.
+    x = 'mutable() & description(substring:"Edit x")'
+    assert parents(repo, x) == ["main"]
+    assert _conflicts(repo) == ""
+    assert repo.jj("file", "show", "-r", x, "README") == "hi from x, later\n"
+    assert repo.jj("diff", "-r", x, "--name-only").split() == ["README"]
+    assert _log(repo, 'description(substring:"What landed")') == ""
+
+
+def test_land_drops_commit_only_redescribed_after_push(repo, capsys):
+    _edit_x(repo)
+    repo.jj("describe", "-r", "dev/x", "-m", "Edit x, better")
+    squash_merge(repo, 1)
+
+    assert land(repo.ctx()).landed == [1]
+    err = capsys.readouterr().err
+    assert "after your last push" not in err and "still has changes" not in err
+    assert _log(repo, 'mutable() & description(substring:"Edit x")') == ""
 
 
 def _log(repo, revset: str, template: str = "description") -> str:

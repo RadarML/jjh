@@ -192,6 +192,15 @@ class JJ:
             raise JJHError(f"`{rev}` resolves to {len(commits)} commits, expected 1")
         return commits[0]
 
+    def evolog(self, rev: str) -> list[str]:
+        """Commit ids of `rev` and its earlier versions, newest first."""
+        return self._read(
+            "evolog", "--no-graph", "-r", rev, "-T", 'commit.commit_id() ++ "\\n"').split()
+
+    def same_tree(self, a: str, b: str) -> bool:
+        """Whether two commits have the same contents."""
+        return not self._read("diff", "--from", a, "--to", b, "--name-only").strip()
+
     def bookmarks(self) -> dict[str, Bookmark]:
         """Every local bookmark and every bookmark on `self.remote`."""
         out = self._read("bookmark", "list", "--all-remotes", "-T", 'json(self) ++ "\\n"')
@@ -301,6 +310,10 @@ class JJ:
     def new_insert_before(self, rev: str, message: str) -> None:
         """Insert an empty commit below `rev` without moving `@`."""
         self._run("new", "--insert-before", rev, "--no-edit", "-m", message)
+
+    def restore_keeping_descendants(self, source: str, into: str) -> None:
+        """Give `into` the contents of `source`, keeping its descendants' contents."""
+        self._run("restore", "--from", source, "--into", into, "--restore-descendants")
 
     def rebase(self, source: str, dest: str, skip_emptied: bool = False) -> None:
         """Rebase `source` and its descendants onto `dest`."""
