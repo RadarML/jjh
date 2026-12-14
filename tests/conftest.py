@@ -241,3 +241,25 @@ def merge_stack_in_one_go(repo) -> None:
     repo.jj("bookmark", "untrack", *(f"{b}@origin" for b in STACK))
     for n in range(1, len(STACK) + 1):
         squash_merge(repo, n)
+
+
+def merge_into_lower(repo) -> str:
+    """Open #1 dev/a on main and #2 dev/b on dev/a, then merge #2 into dev/a by accident.
+
+    Returns:
+        The commit id of GitHub's squash commit, which the local repo has fetched.
+    """
+    repo.commit("main", message="Add a", bookmark="dev/a")
+    repo.commit("dev/a", message="Add b", bookmark="dev/b")
+    repo.jj("git", "push", "--all")
+    repo.gh.add(1, "dev/a", "main")
+    repo.gh.add(2, "dev/b", "dev/a")
+    repo.git_remote("fetch", "-q", "origin")
+    repo.git_remote("checkout", "-q", "-B", "dev/a", "origin/dev/a")
+    repo.git_remote("merge", "-q", "--squash", "origin/dev/b")
+    repo.git_remote("commit", "-q", "-m", "Add b (#2)")
+    repo.git_remote("push", "-q", "origin", "dev/a", ":dev/b")
+    squash = repo.git_remote("rev-parse", "HEAD").strip()
+    repo.gh.merge(2, squash)
+    repo.jj("git", "fetch")
+    return squash

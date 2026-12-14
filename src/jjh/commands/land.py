@@ -56,10 +56,11 @@ def land(ctx: Context) -> LandResult:
 
     # Find the local commits of merged PRs.
     on_trunk = ctx.merges_on_trunk(prs)
+    recovered = ctx.recovered_merges(prs, before, on_trunk)
     candidates: dict[int, list[str]] = {}
     for pr in prs:
         if not landed_on_trunk(pr, default, on_trunk):
-            if merged_elsewhere(pr, default, before, on_trunk):
+            if merged_elsewhere(pr, default, before, on_trunk, recovered):
                 warn(
                     f"#{pr.number} {pr.head} was merged into {pr.base}, not {default}; "
                     "see 'Recovering from an accidental merge' in the docs")

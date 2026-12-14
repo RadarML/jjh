@@ -31,16 +31,18 @@ def landed_on_trunk(pr: PullRequest, default: str, merges_on_trunk: frozenset[st
 
 def merged_elsewhere(
     pr: PullRequest, default: str, bookmarks: dict[str, Bookmark],
-    merges_on_trunk: frozenset[str],
+    merges_on_trunk: frozenset[str], recovered: frozenset[str] = frozenset(),
 ) -> bool:
     """Whether a merged PR landed off trunk, in a branch that is local or tracked.
 
     A PR merged into a teammate's branch, which you never adopted, is their business.
+    A PR whose merge commit is in `recovered` no longer counts: you already
+    removed its merge commit from the branch.
     """
     base = bookmarks.get(pr.base)
     return (
         pr.state == "MERGED" and not landed_on_trunk(pr, default, merges_on_trunk)
-        and base is not None and base.adopted)
+        and base is not None and base.adopted and pr.merge_oid not in recovered)
 
 
 @dataclass(frozen=True)
@@ -70,6 +72,8 @@ class Snapshot:
         bookmarks: local and remote bookmarks, by name.
         prs: open and recently merged PRs.
         merges_on_trunk: merge commits of PRs in `prs` that are on trunk.
+        recovered_merges: merge commits of PRs in `prs` that were merged into
+            another PR's branch by accident, and that the branch no longer contains.
     """
 
     repo: RepoInfo
@@ -77,6 +81,7 @@ class Snapshot:
     bookmarks: dict[str, Bookmark]
     prs: list[PullRequest] = field(default_factory=list)
     merges_on_trunk: frozenset[str] = frozenset()
+    recovered_merges: frozenset[str] = frozenset()
 
     @cached_property
     def open_prs(self) -> dict[str, PullRequest]:

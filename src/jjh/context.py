@@ -4,9 +4,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .github import GhCli, GitHub, PullRequest, RepoInfo
-from .jj import JJ, MIN_VERSION, NOT_DIFFBASE, Commit, GraphNode, bookmark_rev, quote
+from .jj import JJ, MIN_VERSION, NOT_DIFFBASE, Bookmark, Commit, GraphNode, bookmark_rev, quote
 from .run import JJHError, Runner
-from .stack import Snapshot, render_graph
+from .stack import Snapshot, merged_elsewhere, render_graph
 
 
 @dataclass
@@ -71,6 +71,42 @@ class Context:
         merges = " | ".join(f"present({o})" for o in oids)
         return frozenset(c.commit_id for c in self.jj.log(f"({merges}) & ::trunk()"))
 
+    def recovered_merges(
+        self, prs: list[PullRequest], bookmarks: dict[str, Bookmark],
+        merges_on_trunk: frozenset[str],
+    ) -> frozenset[str]:
+        """The merge commits of accidental merges that their base branch no longer contains.
+
+        An accidental merge puts GitHub's squash commit on the branch of the PR
+        below. Both ways to recover remove that commit: undoing the merge abandons
+        it, and keeping the merge squashes it into the lower PR's commit. A rebase
+        rewrites the squash commit but keeps its change id, so the merge counts as
+        recovered only when no commit with that change id is in the base branch,
+        locally or on the remote. A squash commit that was never fetched counts
+        as not recovered.
+        """
+        default = self.repo.default_branch
+        suspects = [
+            pr for pr in prs
+            if pr.merge_oid and merged_elsewhere(pr, default, bookmarks, merges_on_trunk)]
+        if not suspects:
+            return frozenset()
+        merges = " | ".join(f"present({pr.merge_oid})" for pr in suspects)
+        changes = {c.commit_id: c.change_id for c in self.jj.log(merges)}
+        recovered: set[str] = set()
+        for pr in suspects:
+            change = changes.get(pr.merge_oid)
+            if change is None:
+                continue
+            # `change_id()` misses a commit abandoned locally but still on the remote
+            # branch, since jj hides it, so compare change ids here instead.
+            base = (
+                f"{bookmark_rev(pr.base)} | remote_bookmarks(exact:{quote(pr.base)}, "
+                f"remote=exact:{quote(self.jj.remote)})")
+            if change not in {c.change_id for c in self.jj.log(f"trunk()..({base})")}:
+                recovered.add(pr.merge_oid)
+        return frozenset(recovered)
+
     def snapshot(
         self, prs: list[PullRequest] | None = None, extra: str | None = None,
     ) -> Snapshot:
@@ -82,10 +118,12 @@ class Context:
         """
         if prs is None:
             prs = self.gh.pull_requests()
+        bookmarks = self.jj.bookmarks()
+        on_trunk = self.merges_on_trunk(prs)
         return Snapshot(
-            repo=self.repo, bookmarks=self.jj.bookmarks(),
-            commits=self._snapshot_commits(extra), prs=prs,
-            merges_on_trunk=self.merges_on_trunk(prs))
+            repo=self.repo, bookmarks=bookmarks,
+            commits=self._snapshot_commits(extra), prs=prs, merges_on_trunk=on_trunk,
+            recovered_merges=self.recovered_merges(prs, bookmarks, on_trunk))
 
     def graph_text(self, snap: Snapshot, head: str) -> str:
         """Render the graph for the PR whose head commit is `head`.

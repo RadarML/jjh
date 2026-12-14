@@ -1,6 +1,13 @@
 """Integration tests for `jjh check`."""
 
-from conftest import STACK, merge_stack_in_one_go, parents, remote_branches, requires_jj
+from conftest import (
+    STACK,
+    merge_into_lower,
+    merge_stack_in_one_go,
+    parents,
+    remote_branches,
+    requires_jj,
+)
 
 from jjh.commands.check import DIFFBASE_KINDS, Kind, check, find_problems
 from jjh.commands.diffbase import diffbase_add
@@ -143,23 +150,43 @@ def test_stack_merged_in_one_go_is_not_merged_elsewhere(repo):
     assert [p for p in problems if p.kind == Kind.MERGED_ELSEWHERE] == []
 
 
+def _merged_elsewhere(repo) -> list[int]:
+    problems = find_problems(repo.ctx().snapshot())
+    return [p.pr for p in problems if p.kind == Kind.MERGED_ELSEWHERE]
+
+
 def test_merged_elsewhere_when_merge_commit_is_off_trunk(repo):
-    repo.commit("main", message="Add a", bookmark="dev/a")
-    repo.commit("dev/a", message="Add b", bookmark="dev/b")
-    repo.jj("git", "push", "--all")
-    repo.gh.add(1, "dev/a", "main")
-    repo.gh.add(2, "dev/b", "dev/a")
-    # #2 squash-merged into dev/a, which was then fetched.
-    repo.git_remote("fetch", "-q", "origin")
-    repo.git_remote("checkout", "-q", "-B", "dev/a", "origin/dev/a")
-    repo.git_remote("merge", "-q", "--squash", "origin/dev/b")
-    repo.git_remote("commit", "-q", "-m", "Add b (#2)")
-    repo.git_remote("push", "-q", "origin", "dev/a", ":dev/b")
-    repo.gh.merge(2, repo.git_remote("rev-parse", "HEAD").strip())
+    merge_into_lower(repo)
     # #3's merge commit only lived on a deleted branch and was never fetched.
     repo.gh.add(3, "dev/c", "dev/a")
     repo.gh.merge(3, "0123456789abcdef0123456789abcdef01234567")
-    ctx = repo.ctx()
-    ctx.jj.fetch()
-    problems = find_problems(ctx.snapshot())
-    assert [p.pr for p in problems if p.kind == Kind.MERGED_ELSEWHERE] == [2, 3]
+    assert _merged_elsewhere(repo) == [2, 3]
+
+
+def test_merged_elsewhere_until_undo_is_pushed(repo):
+    squash = merge_into_lower(repo)
+    repo.jj("bookmark", "set", "dev/a", "-r", f"{squash}-", "--allow-backwards")
+    repo.jj("abandon", squash)
+    # dev/a on GitHub still contains the squash commit.
+    assert _merged_elsewhere(repo) == [2]
+    repo.jj("git", "push", "--tracked")
+    assert _merged_elsewhere(repo) == []
+
+
+def test_merged_elsewhere_cleared_by_keeping_the_merge(repo):
+    squash = merge_into_lower(repo)
+    repo.jj("squash", "--from", squash, "--into", f"{squash}-", "-m", "Add a and b")
+    repo.jj("git", "push", "--tracked")
+    assert repo.jj("log", "--no-graph", "-r", "dev/a", "-T", "description").strip() == (
+        "Add a and b")
+    assert _merged_elsewhere(repo) == []
+
+
+def test_merged_elsewhere_after_rewriting_the_lower_branch(repo):
+    """Rewriting the lower commit rewrites the squash commit on top of it, which
+    keeps its change id: the lower branch still contains both PRs."""
+    squash = merge_into_lower(repo)
+    repo.jj("describe", "-r", f"{squash}-", "-m", "Add a, reworded")
+    repo.jj("git", "push", "--tracked")
+    assert repo.target("dev/a") != squash
+    assert _merged_elsewhere(repo) == [2]
