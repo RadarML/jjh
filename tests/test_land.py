@@ -4,6 +4,7 @@ from dataclasses import replace
 
 from conftest import (
     STACK,
+    merge_into_lower,
     merge_stack_in_one_go,
     parents,
     remote_branches,
@@ -93,6 +94,17 @@ def test_land_warns_only_about_adopted_branches(example, capsys):
     land(example.ctx())
     err = capsys.readouterr().err
     assert "#201" in err and "#200" not in err
+
+
+def test_land_stops_warning_after_undoing_a_merge(repo, capsys):
+    squash = merge_into_lower(repo)
+    land(repo.ctx())
+    assert "#2 dev/b was merged into dev/a" in capsys.readouterr().err
+    repo.jj("bookmark", "set", "dev/a", "-r", f"{squash}-", "--allow-backwards")
+    repo.jj("abandon", squash)
+    repo.jj("git", "push", "--tracked")
+    land(repo.ctx())
+    assert "#2" not in capsys.readouterr().err
 
 
 def test_land_skips_merged_prs_under_untracked_branches(repo):

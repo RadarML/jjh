@@ -148,7 +148,8 @@ def find_problems(snap: Snapshot) -> list[Finding]:
                 f"`jjh diffbase rm {owner}`", rev=owner))
 
     for pr in snap.prs:
-        if merged_elsewhere(pr, default, snap.bookmarks, snap.merges_on_trunk):
+        if merged_elsewhere(
+                pr, default, snap.bookmarks, snap.merges_on_trunk, snap.recovered_merges):
             out.append(Finding(
                 Kind.MERGED_ELSEWHERE, f"#{pr.number} {pr.head}",
                 f"was merged into {pr.base}, not {default}; see "

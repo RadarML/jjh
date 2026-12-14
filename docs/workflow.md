@@ -307,6 +307,8 @@ Merge bottom-up on GitHub, running `jjh land` after each merge. Note that `jjh l
             2. The merged commit is now empty, since its change is in the lower commit: `jj abandon <merged commit>`.
             3. `jj git push --tracked`, then `jjh sync`.
 
+        `jjh check` and `jjh land` stop reporting the merged PR after you push either fix, since GitHub's squash commit is then gone from the lower branch.
+
 3. **Merge on GitHub, then clean up:**
 
     ```sh
